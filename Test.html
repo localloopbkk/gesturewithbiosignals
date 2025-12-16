@@ -1,0 +1,803 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+  <title>Parametric + Fireworks Particles (x=f(u,v),y=g(u,v),z=h(u,v))</title>
+
+  <!-- MediaPipe Hands -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+  <style>
+    body{ margin:0; overflow:hidden; background:#02020a; font-family:system-ui,-apple-system,Segoe UI,Tahoma,sans-serif; color:#fff; }
+    .input_video{ display:none; }
+    #canvas{ position:absolute; inset:0; width:100%; height:100%; z-index:1; }
+    #loading{
+      position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
+      z-index:50; letter-spacing:2px; font-size:1.05rem;
+      color:#00d2ff; text-shadow:0 0 12px rgba(0,210,255,.75);
+      pointer-events:none; transition:opacity .5s;
+    }
+
+    #panel{
+      position:absolute; top:14px; left:14px; z-index:60;
+      width:min(480px, calc(100vw - 28px));
+      max-height:calc(100vh - 28px);
+      overflow:auto;
+      padding:14px;
+      border-radius:18px;
+      background: rgba(20, 20, 40, 0.78);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255,255,255,0.12);
+      box-shadow: 0 0 34px rgba(0,0,0,0.55);
+    }
+    #panel h3{
+      margin:0 0 10px; font-size:0.95rem; letter-spacing:2px;
+      color:#00d2ff; text-shadow:0 0 10px rgba(0,210,255,0.35);
+    }
+    .row{ display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+    .block{
+      margin:10px 0 12px; padding:10px; border-radius:14px;
+      background: rgba(2,2,10,0.45); border: 1px solid rgba(255,255,255,0.08);
+    }
+    label{ font-size:0.78rem; color:#ddd; opacity:0.92; }
+    select, input[type="number"], button, textarea{
+      font: inherit; color:#fff;
+      background: rgba(2,2,10,0.7);
+      border: 1px solid rgba(255,255,255,0.14);
+      border-radius: 12px;
+      padding: 8px 10px;
+      outline:none;
+    }
+    textarea{
+      width:100%; min-height: 58px; resize: vertical;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      font-size:0.78rem; line-height:1.25rem;
+    }
+    button{ cursor:pointer; transition:.2s; letter-spacing:.3px; }
+    button:hover{ border-color: rgba(255,255,255,0.35); box-shadow:0 0 18px rgba(255,255,255,0.12); }
+    .hint{ font-size:0.78rem; color:#cfd7ff; opacity:0.85; line-height:1.25rem; }
+    .pill{
+      display:inline-block; padding:3px 8px; border-radius:999px;
+      border:1px solid rgba(255,255,255,0.14);
+      background: rgba(2,2,10,0.45);
+      font-size:0.72rem; color:#ddd; opacity:0.92;
+    }
+    .err{
+      margin-top:8px; font-size:0.8rem; color:#ff8a8a;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      white-space:pre-wrap;
+    }
+    .srow{ display:grid; grid-template-columns: 64px 1fr 86px; gap:10px; align-items:center; margin:8px 0; }
+    input[type="range"]{ width:100%; }
+
+    #mini{
+      position:absolute; right:14px; bottom:14px; z-index:60;
+      padding:10px 12px; border-radius:16px;
+      background: rgba(20, 20, 40, 0.72);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255,255,255,0.10);
+      box-shadow: 0 0 26px rgba(0,0,0,0.45);
+      display:flex; gap:10px; align-items:center; flex-wrap:wrap;
+    }
+    .swatch{
+      width:22px;height:22px;border-radius:50%;
+      border:2px solid rgba(255,255,255,0.18);
+      cursor:pointer; transition:.18s;
+    }
+    .swatch:hover{ transform: scale(1.14); }
+    .swatch.active{ border-color:#fff; box-shadow: 0 0 12px rgba(255,255,255,0.45); }
+
+    @media (max-width: 640px){
+      #panel{ width: calc(100vw - 28px); }
+      #mini{ left:14px; right:14px; }
+    }
+  </style>
+</head>
+
+<body>
+  <video class="input_video" playsinline></video>
+  <canvas id="canvas"></canvas>
+  <div id="loading">INITIALIZING WEBCAM & AI...</div>
+
+  <div id="panel">
+    <h3>PARAMETRIC SHAPE EDITOR</h3>
+
+    <div class="block">
+      <div class="row" style="justify-content:space-between;">
+        <div class="row">
+          <label>Mode</label>
+          <select id="renderMode">
+            <option value="parametric">Parametric (x,y,z)</option>
+            <option value="fireworks">Fireworks (2D)</option>
+          </select>
+        </div>
+        <div class="row">
+          <button id="burstBtn" title="Fireworks burst">Burst</button>
+        </div>
+      </div>
+
+      <div class="row" style="justify-content:space-between; margin-top:10px;">
+        <div class="row">
+          <label>Preset</label>
+          <select id="preset"></select>
+        </div>
+        <div class="row">
+          <button id="applyBtn" title="Compile & Apply equations">Apply</button>
+          <button id="resetBtn" title="Reset to selected preset">Reset</button>
+        </div>
+      </div>
+
+      <div class="hint" style="margin-top:10px;">
+        Syntax: <span class="pill">x = f(u,v,t,p,s,i)</span> <span class="pill">y = g(u,v,t,p,s,i)</span> <span class="pill">z = h(u,v,t,p,s,i)</span><br/>
+        <span class="pill">u,v ∈ [0,1]</span> <span class="pill">t = time (sec)</span> <span class="pill">p.a..p.f</span> <span class="pill">s=seed</span> <span class="pill">i=index</span><br/>
+        Functions: sin cos tan asin acos atan atan2 abs sqrt pow exp log min max floor ceil round PI
+      </div>
+
+      <div style="margin-top:10px;">
+        <label>x(u,v,t,p,s,i) =</label>
+        <textarea id="exprX"></textarea>
+      </div>
+      <div style="margin-top:10px;">
+        <label>y(u,v,t,p,s,i) =</label>
+        <textarea id="exprY"></textarea>
+      </div>
+      <div style="margin-top:10px;">
+        <label>z(u,v,t,p,s,i) =</label>
+        <textarea id="exprZ"></textarea>
+      </div>
+
+      <div id="compileErr" class="err" style="display:none;"></div>
+    </div>
+
+    <div class="block">
+      <div class="row" style="justify-content:space-between;">
+        <div class="row">
+          <span class="pill">Parameters p</span>
+          <span class="pill">A..F</span>
+        </div>
+        <div class="row">
+          <span class="pill">u,v random</span>
+          <button id="regenBtn" title="Regenerate particle sampling">Regenerate</button>
+        </div>
+      </div>
+      <div id="params"></div>
+    </div>
+
+    <div class="block">
+      <div class="row" style="justify-content:space-between;">
+        <span class="pill">Transform + Render</span>
+        <span class="pill" id="controlMode">control: hand/mouse</span>
+      </div>
+
+      <div class="srow">
+        <label>Scale</label>
+        <input type="range" id="scale" min="0.2" max="3.0" step="0.01" value="1.0">
+        <input type="number" id="scaleN" min="0.2" max="3.0" step="0.01" value="1.0">
+      </div>
+
+      <div class="srow">
+        <label>RotX</label>
+        <input type="range" id="rotX" min="-3.1416" max="3.1416" step="0.01" value="0.2">
+        <input type="number" id="rotXN" min="-3.1416" max="3.1416" step="0.01" value="0.2">
+      </div>
+
+      <div class="srow">
+        <label>RotY</label>
+        <input type="range" id="rotY" min="-3.1416" max="3.1416" step="0.01" value="0.6">
+        <input type="number" id="rotYN" min="-3.1416" max="3.1416" step="0.01" value="0.6">
+      </div>
+
+      <div class="srow">
+        <label>RotZ</label>
+        <input type="range" id="rotZ" min="-3.1416" max="3.1416" step="0.01" value="0.0">
+        <input type="number" id="rotZN" min="-3.1416" max="3.1416" step="0.01" value="0.0">
+      </div>
+
+      <div class="srow">
+        <label>Depth</label>
+        <input type="range" id="cam" min="150" max="1200" step="1" value="620">
+        <input type="number" id="camN" min="150" max="1200" step="1" value="620">
+      </div>
+
+      <div class="srow">
+        <label>Tension</label>
+        <input type="range" id="tension" min="0.005" max="0.2" step="0.005" value="0.05">
+        <input type="number" id="tensionN" min="0.005" max="0.2" step="0.005" value="0.05">
+      </div>
+
+      <div class="srow">
+        <label>Trails</label>
+        <input type="range" id="trails" min="0.03" max="0.6" step="0.01" value="0.22">
+        <input type="number" id="trailsN" min="0.03" max="0.6" step="0.01" value="0.22">
+      </div>
+
+      <div class="srow">
+        <label>Glow</label>
+        <input type="range" id="glow" min="0.5" max="3.0" step="0.01" value="1.3">
+        <input type="number" id="glowN" min="0.5" max="3.0" step="0.01" value="1.3">
+      </div>
+
+      <div class="row" style="margin-top:8px;">
+        <label class="row" style="gap:8px;">
+          <input id="handToggle" type="checkbox" checked />
+          <span class="hint" style="margin:0;">Use hand to move center (fallback mouse)</span>
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <div id="mini">
+    <span class="pill">Color</span>
+    <div class="swatch active" style="background:#FFD700" data-color="255,215,0"></div>
+    <div class="swatch" style="background:#00FFFF" data-color="0,255,255"></div>
+    <div class="swatch" style="background:#FF1493" data-color="255,20,147"></div>
+    <div class="swatch" style="background:#7FFF00" data-color="127,255,0"></div>
+    <div class="swatch" style="background:#FFFFFF" data-color="255,255,255"></div>
+    <div class="swatch" style="background:#FF4500" data-color="255,69,0"></div>
+  </div>
+
+  <script>
+    // =========================
+    // 1) STATE (ประกาศก่อน resize() เพื่อเลี่ยง TDZ/ReferenceError)
+    // =========================
+    const TAU = Math.PI * 2;
+    const PARTICLE_COUNT = 900;
+    const DEFAULT_COLOR = "255,215,0";
+
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+
+    let W = window.innerWidth, H = window.innerHeight;
+    let handDetected = false;
+    let useHand = true;
+    let mouseActive = false;
+
+    // center controls
+    let centerX = W * 0.55, centerY = H * 0.5;
+    let targetX = centerX, targetY = centerY;
+
+    // render color
+    let renderColor = DEFAULT_COLOR;
+
+    // UI state
+    const ui = {
+      renderMode: "parametric", // parametric | fireworks
+      scale: 1.0,
+      rotX: 0.2,
+      rotY: 0.6,
+      rotZ: 0.0,
+      cam: 620,
+      tension: 0.05,
+      trails: 0.22,
+      glow: 1.3,
+    };
+
+    // universal params
+    const p = { a: 150, b: 55, c: 180, d: 0.22, e: 5, f: 80 };
+
+    // =========================
+    // 2) RESIZE (ตอนนี้ปลอดภัยแล้ว)
+    // =========================
+    function resize(){
+      W = canvas.width = window.innerWidth;
+      H = canvas.height = window.innerHeight;
+      if(!handDetected){
+        targetX = W * 0.55;
+        targetY = H * 0.5;
+        centerX = targetX;
+        centerY = targetY;
+      }
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    // =========================
+    // 3) Compiler (x=f(u,v,t,p,s,i))
+    // =========================
+    function compileExpr(expr){
+      const body = `"use strict";
+const {sin,cos,tan,asin,acos,atan,atan2,abs,sqrt,pow,exp,log,min,max,sign,floor,ceil,round,PI} = Math;
+const TAU = Math.PI * 2;
+return (${expr});`;
+      // u,v,t,p,s,i
+      return new Function("u","v","t","p","s","i", body);
+    }
+
+    function tryCompileAll(xStr, yStr, zStr){
+      const errBox = document.getElementById("compileErr");
+      try{
+        const _fx = compileExpr(xStr);
+        const _fy = compileExpr(yStr);
+        const _fz = compileExpr(zStr);
+        errBox.style.display = "none";
+        errBox.textContent = "";
+        return { fx:_fx, fy:_fy, fz:_fz, ok:true };
+      }catch(e){
+        errBox.style.display = "block";
+        errBox.textContent = "Compile error:\n" + (e && e.message ? e.message : String(e));
+        return { ok:false };
+      }
+    }
+
+    // =========================
+    // 4) Presets
+    // =========================
+    const presets = {
+      sphere: {
+        label: "Sphere",
+        params: { a: 160, b: 0, c: 0, d: 0, e: 0, f: 0 },
+        exprX: "p.a * sin(PI*v) * cos(TAU*u)",
+        exprY: "p.a * cos(PI*v)",
+        exprZ: "p.a * sin(PI*v) * sin(TAU*u)"
+      },
+      torus: {
+        label: "Torus",
+        params: { a: 180, b: 55, c: 0, d: 0, e: 0, f: 0 },
+        exprX: "(p.a + p.b*cos(TAU*v)) * cos(TAU*u)",
+        exprY: "(p.a + p.b*cos(TAU*v)) * sin(TAU*u)",
+        exprZ: "p.b * sin(TAU*v)"
+      },
+      mobius: {
+        label: "Möbius strip",
+        params: { a: 190, b: 60, c: 0, d: 0, e: 0, f: 0 },
+        exprX: "(p.a + (v-0.5)*p.b*cos(TAU*u/2)) * cos(TAU*u)",
+        exprY: "(p.a + (v-0.5)*p.b*cos(TAU*u/2)) * sin(TAU*u)",
+        exprZ: "(v-0.5)*p.b*sin(TAU*u/2)"
+      },
+      heart: {
+        label: "Heart (extruded)",
+        params: { a: 9.8, b: 120, c: 0, d: 0, e: 0, f: 0 },
+        exprX: "p.a * 16*pow(sin(TAU*u),3)",
+        exprY: "-p.a * (13*cos(TAU*u) - 5*cos(2*TAU*u) - 2*cos(3*TAU*u) - cos(4*TAU*u))",
+        exprZ: "(v-0.5) * p.b"
+      },
+      rose: {
+        label: "Rose / Flower",
+        params: { a: 210, b: 80, c: 5, d: 0, e: 0, f: 0 },
+        exprX: "(v*(p.a + p.b*cos(round(p.c)*TAU*u))) * cos(TAU*u)",
+        exprY: "(v*(p.a + p.b*cos(round(p.c)*TAU*u))) * sin(TAU*u)",
+        exprZ: "0"
+      },
+      parabola: {
+        label: "Parabola (tube)",
+        params: { a: 260, b: 0.012, c: 80, d: 40, e: 0, f: 0 },
+        // curve along u, thickness along v (circle)
+        exprX: "(u-0.5) * p.a",
+        exprY: "p.b * pow((u-0.5)*p.a,2) - p.c + (p.d*cos(TAU*v))*0.25",
+        exprZ: "(p.d * sin(TAU*v))"
+      },
+      saturn: {
+        label: "Saturn (planet+ring piecewise)",
+        params: { a: 110, b: 35, c: 200, d: 0.22, e: 0, f: 0 },
+        exprX: `(v<0.35)
+  ? (p.a * sin(PI*(v/0.35)) * cos(TAU*u))
+  : ((p.c + p.b*cos(TAU*((v-0.35)/0.65))) * cos(TAU*u))`,
+        exprY: `(v<0.35)
+  ? (p.a * cos(PI*(v/0.35)))
+  : ((p.c + p.b*cos(TAU*((v-0.35)/0.65))) * sin(TAU*u) * p.d)`,
+        exprZ: `(v<0.35)
+  ? (p.a * sin(PI*(v/0.35)) * sin(TAU*u))
+  : (p.b * sin(TAU*((v-0.35)/0.65)))`
+      },
+      // BONUS: random-ish cloud using seed s
+      cloud: {
+        label: "Cloud (seed-based)",
+        params: { a: 170, b: 0, c: 0, d: 0, e: 0, f: 0 },
+        // r ~ a * cbrt(seed), direction from u,v
+        exprX: "(p.a*pow(s,1/3)) * sin(PI*v) * cos(TAU*u)",
+        exprY: "(p.a*pow(s,1/3)) * cos(PI*v)",
+        exprZ: "(p.a*pow(s,1/3)) * sin(PI*v) * sin(TAU*u)"
+      }
+    };
+
+    // compiled functions (start with sphere)
+    let fx=null, fy=null, fz=null;
+    function applyEquationsFromUI(){
+      const xStr = document.getElementById("exprX").value.trim();
+      const yStr = document.getElementById("exprY").value.trim();
+      const zStr = document.getElementById("exprZ").value.trim();
+
+      const r = tryCompileAll(xStr, yStr, zStr);
+      if(!r.ok) return;
+
+      fx = r.fx; fy = r.fy; fz = r.fz;
+    }
+
+    function setParamValues(obj){
+      for(const key of ["a","b","c","d","e","f"]){
+        if(typeof obj[key] === "number") p[key] = obj[key];
+      }
+      syncParamUI();
+    }
+
+    function loadPreset(key){
+      const pr = presets[key];
+      document.getElementById("exprX").value = pr.exprX;
+      document.getElementById("exprY").value = pr.exprY;
+      document.getElementById("exprZ").value = pr.exprZ;
+      setParamValues(pr.params);
+      applyEquationsFromUI();
+    }
+
+    // =========================
+    // 5) Particles
+    // =========================
+    class Particle {
+      constructor(idx){
+        this.idx = idx;
+        this.u = Math.random();
+        this.v = Math.random();
+        this.seed = Math.random();
+
+        // parametric (3D world)
+        this.x=0; this.y=0; this.z=0;
+        this.vx=0; this.vy=0; this.vz=0;
+
+        // fireworks (2D local)
+        this.fx = 0;
+        this.fy = 0;
+        this.fvx = 0;
+        this.fvy = 0;
+
+        this.size = 1 + Math.random()*2.6;
+        this.friction = 0.92 + Math.random()*0.04;
+      }
+
+      resample(){
+        this.u = Math.random();
+        this.v = Math.random();
+        this.seed = Math.random();
+      }
+
+      stepParam(t){
+        // safety: if not compiled yet
+        if(!fx || !fy || !fz) return;
+
+        let tx=0, ty=0, tz=0;
+        try{
+          tx = fx(this.u,this.v,t,p,this.seed,this.idx);
+          ty = fy(this.u,this.v,t,p,this.seed,this.idx);
+          tz = fz(this.u,this.v,t,p,this.seed,this.idx);
+        }catch(_){
+          tx=this.x; ty=this.y; tz=this.z;
+        }
+
+        // scale + rotate
+        const S = ui.scale;
+        let x = tx*S, y=ty*S, z=tz*S;
+
+        // RotX
+        let cx=Math.cos(ui.rotX), sx=Math.sin(ui.rotX);
+        let y1=y*cx - z*sx, z1=y*sx + z*cx; y=y1; z=z1;
+
+        // RotY
+        let cy=Math.cos(ui.rotY), sy=Math.sin(ui.rotY);
+        let x2=x*cy + z*sy, z2=-x*sy + z*cy; x=x2; z=z2;
+
+        // RotZ
+        let cz=Math.cos(ui.rotZ), sz=Math.sin(ui.rotZ);
+        let x3=x*cz - y*sz, y3=x*sz + y*cz; x=x3; y=y3;
+
+        // spring
+        const k = ui.tension;
+        this.vx += (x - this.x) * k;
+        this.vy += (y - this.y) * k;
+        this.vz += (z - this.z) * k;
+
+        this.vx *= this.friction;
+        this.vy *= this.friction;
+        this.vz *= this.friction;
+
+        this.x += this.vx;
+        this.y += this.vy;
+        this.z += this.vz;
+      }
+
+      drawParam(){
+        const cam = ui.cam;
+        const zc = this.z + cam;
+        const persp = cam / Math.max(1, zc);
+
+        const sx = centerX + this.x * persp;
+        const sy = centerY + this.y * persp;
+
+        const speed = Math.sqrt(this.vx*this.vx + this.vy*this.vy + this.vz*this.vz);
+        let alpha = Math.min(1, 0.22 + speed * 0.03);
+        alpha *= (0.55 + 0.45*persp);
+
+        const r = this.size * (0.7 + 0.7*persp) * ui.glow;
+
+        ctx.beginPath();
+        ctx.arc(sx, sy, r, 0, TAU);
+        ctx.fillStyle = `rgba(${renderColor}, ${alpha})`;
+        ctx.fill();
+      }
+
+      burst(){
+        // reset at center local coords
+        this.fx = 0; this.fy = 0;
+
+        const ang = this.seed * TAU;
+        const spd = 3 + Math.random()*6;
+        this.fvx = Math.cos(ang) * spd;
+        this.fvy = Math.sin(ang) * spd;
+
+        // add upward bias + slight random
+        this.fvy -= 0.8 + Math.random()*1.6;
+      }
+
+      stepFireworks(){
+        // gravity + drag
+        const drag = 0.985;
+        const g = 0.06;
+
+        this.fvx *= drag;
+        this.fvy = this.fvy*drag + g;
+
+        this.fx += this.fvx;
+        this.fy += this.fvy;
+
+        // if too far, respawn
+        const limit = 380;
+        if(this.fx*this.fx + this.fy*this.fy > limit*limit){
+          this.burst();
+        }
+      }
+
+      drawFireworks(){
+        // screen position around center
+        const sx = centerX + this.fx;
+        const sy = centerY + this.fy;
+
+        const speed = Math.sqrt(this.fvx*this.fvx + this.fvy*this.fvy);
+        const alpha = Math.min(1, 0.25 + speed * 0.06);
+        const r = this.size * (1.0 + speed*0.12) * ui.glow;
+
+        ctx.beginPath();
+        ctx.arc(sx, sy, r, 0, TAU);
+        ctx.fillStyle = `rgba(${renderColor}, ${alpha})`;
+        ctx.fill();
+      }
+    }
+
+    let particles = [];
+    function initParticles(){
+      particles = [];
+      for(let i=0;i<PARTICLE_COUNT;i++) particles.push(new Particle(i));
+    }
+    initParticles();
+
+    // =========================
+    // 6) Hand tracking + fallback
+    // =========================
+    function initMediaPipe(){
+      const videoEl = document.getElementsByClassName("input_video")[0];
+
+      const hands = new Hands({
+        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+      });
+
+      hands.setOptions({
+        maxNumHands: 1,
+        modelComplexity: 1,
+        minDetectionConfidence: 0.5,
+        minTrackingConfidence: 0.5
+      });
+
+      hands.onResults((results) => {
+        document.getElementById("loading").style.opacity = 0;
+
+        if(results.multiHandLandmarks && results.multiHandLandmarks.length > 0){
+          handDetected = true;
+          const lm = results.multiHandLandmarks[0];
+          const x = lm[8].x; // index fingertip
+          const y = lm[8].y;
+          targetX = (1 - x) * W;
+          targetY = y * H;
+        }
+      });
+
+      const cam = new Camera(videoEl, {
+        onFrame: async () => { await hands.send({ image: videoEl }); },
+        width: 640, height: 480
+      });
+
+      cam.start().catch(err => {
+        console.error(err);
+        document.getElementById("loading").textContent = "CAMERA ERROR: Check Permissions (mouse fallback)";
+        document.getElementById("loading").style.opacity = 1;
+      });
+    }
+    initMediaPipe();
+
+    window.addEventListener("mousemove", (e)=>{
+      mouseActive = true;
+      if(!useHand || !handDetected){
+        targetX = e.clientX;
+        targetY = e.clientY;
+      }
+    }, { passive:true });
+
+    window.addEventListener("touchmove", (e)=>{
+      mouseActive = true;
+      const t = e.touches && e.touches[0];
+      if(t && (!useHand || !handDetected)){
+        targetX = t.clientX;
+        targetY = t.clientY;
+      }
+    }, { passive:true });
+
+    function updateCenter(){
+      const shouldUseHand = useHand && handDetected;
+      document.getElementById("controlMode").textContent =
+        "control: " + (shouldUseHand ? "hand" : (mouseActive ? "mouse" : "idle"));
+
+      centerX += (targetX - centerX) * 0.12;
+      centerY += (targetY - centerY) * 0.12;
+    }
+
+    // =========================
+    // 7) Render loop
+    // =========================
+    function tick(){
+      updateCenter();
+
+      ctx.fillStyle = `rgba(2,2,10, ${ui.trails})`;
+      ctx.fillRect(0,0,W,H);
+
+      ctx.globalCompositeOperation = "lighter";
+
+      const t = performance.now() / 1000;
+
+      if(ui.renderMode === "fireworks"){
+        for(const pt of particles){
+          pt.stepFireworks();
+          pt.drawFireworks();
+        }
+      }else{
+        for(const pt of particles){
+          pt.stepParam(t);
+          pt.drawParam();
+        }
+      }
+
+      ctx.globalCompositeOperation = "source-over";
+      requestAnimationFrame(tick);
+    }
+
+    // =========================
+    // 8) UI wiring
+    // =========================
+    function bindNumberPair(rangeId, numberId, onChange){
+      const r = document.getElementById(rangeId);
+      const n = document.getElementById(numberId);
+      const syncFromRange = () => { n.value = r.value; onChange(parseFloat(r.value)); };
+      const syncFromNumber = () => { r.value = n.value; onChange(parseFloat(n.value)); };
+      r.addEventListener("input", syncFromRange);
+      n.addEventListener("input", syncFromNumber);
+    }
+
+    function buildParamUI(){
+      const wrap = document.getElementById("params");
+      wrap.innerHTML = "";
+
+      const defs = [
+        {k:"a", label:"A", min:-400, max:400, step:1},
+        {k:"b", label:"B", min:-400, max:400, step:1},
+        {k:"c", label:"C", min:-400, max:400, step:1},
+        {k:"d", label:"D", min:-2, max:2, step:0.01},
+        {k:"e", label:"E", min:-12, max:12, step:0.1},
+        {k:"f", label:"F", min:-400, max:400, step:1},
+      ];
+
+      for(const d of defs){
+        const row = document.createElement("div");
+        row.className = "srow";
+        row.innerHTML = `
+          <label>${d.label}</label>
+          <input type="range" id="p_${d.k}" min="${d.min}" max="${d.max}" step="${d.step}" value="${p[d.k]}">
+          <input type="number" id="p_${d.k}N" min="${d.min}" max="${d.max}" step="${d.step}" value="${p[d.k]}">
+        `;
+        wrap.appendChild(row);
+
+        bindNumberPair(`p_${d.k}`, `p_${d.k}N`, (val)=>{ p[d.k]=val; });
+      }
+    }
+
+    function syncParamUI(){
+      for(const key of ["a","b","c","d","e","f"]){
+        const r = document.getElementById(`p_${key}`);
+        const n = document.getElementById(`p_${key}N`);
+        if(r) r.value = p[key];
+        if(n) n.value = p[key];
+      }
+    }
+
+    function mountPresets(){
+      const sel = document.getElementById("preset");
+      sel.innerHTML = "";
+      for(const k of Object.keys(presets)){
+        const opt = document.createElement("option");
+        opt.value = k;
+        opt.textContent = presets[k].label;
+        sel.appendChild(opt);
+      }
+      sel.value = "sphere";
+    }
+
+    function initUI(){
+      mountPresets();
+      buildParamUI();
+
+      // init renderMode
+      const rm = document.getElementById("renderMode");
+      rm.value = ui.renderMode;
+      rm.addEventListener("change", ()=>{
+        ui.renderMode = rm.value;
+
+        // If switch to fireworks: do one burst
+        if(ui.renderMode === "fireworks") particles.forEach(pt => pt.burst());
+      });
+
+      // init preset
+      loadPreset("sphere");
+
+      document.getElementById("preset").addEventListener("change", (e)=>{
+        loadPreset(e.target.value);
+      });
+
+      document.getElementById("applyBtn").addEventListener("click", applyEquationsFromUI);
+      document.getElementById("resetBtn").addEventListener("click", ()=>{
+        loadPreset(document.getElementById("preset").value);
+      });
+
+      document.getElementById("regenBtn").addEventListener("click", ()=>{
+        particles.forEach(pt => pt.resample());
+      });
+
+      document.getElementById("burstBtn").addEventListener("click", ()=>{
+        particles.forEach(pt => pt.burst());
+      });
+
+      bindNumberPair("scale","scaleN",(v)=> ui.scale = v);
+      bindNumberPair("rotX","rotXN",(v)=> ui.rotX = v);
+      bindNumberPair("rotY","rotYN",(v)=> ui.rotY = v);
+      bindNumberPair("rotZ","rotZN",(v)=> ui.rotZ = v);
+      bindNumberPair("cam","camN",(v)=> ui.cam = v);
+      bindNumberPair("tension","tensionN",(v)=> ui.tension = v);
+      bindNumberPair("trails","trailsN",(v)=> ui.trails = v);
+      bindNumberPair("glow","glowN",(v)=> ui.glow = v);
+
+      const handToggle = document.getElementById("handToggle");
+      handToggle.checked = true;
+      handToggle.addEventListener("change", ()=>{ useHand = handToggle.checked; });
+
+      // colors
+      const swatches = document.querySelectorAll(".swatch");
+      swatches.forEach(s=>{
+        s.addEventListener("click", ()=>{
+          swatches.forEach(x=>x.classList.remove("active"));
+          s.classList.add("active");
+          renderColor = s.getAttribute("data-color");
+        });
+      });
+    }
+
+    initUI();
+
+    // if compile somehow failed, force fallback to sphere
+    if(!fx || !fy || !fz){
+      loadPreset("sphere");
+    }
+
+    // start fireworks initial burst if mode is fireworks
+    if(ui.renderMode === "fireworks"){
+      particles.forEach(pt => pt.burst());
+    }
+
+    tick();
+  </script>
+</body>
+</html>
